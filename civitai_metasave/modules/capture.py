@@ -23,7 +23,7 @@ from .utils.log import print_warning
 from .trace import Trace
 
 from nodes import NODE_CLASS_MAPPINGS
-from execution import get_input_data
+import execution
 from comfy_execution.graph import DynamicPrompt
 
 
@@ -140,7 +140,36 @@ class OutputCacheCompat:
         return self._sync_lookup(input_unique_id)
 
     def get_cache(self, input_unique_id, unique_id=None):
-        return self._sync_lookup(input_unique_id, unique_id)
+        """
+        Current ComfyUI calls execution_list.get_cache(from_id, to_id) and then
+        reads .outputs off the result, where the cache stores CacheEntry
+        namedtuples. Older releases called cache.get(id) and got a bare list of
+        outputs back. Normalise both to something with an .outputs attribute.
+        """
+        result = self._sync_lookup(input_unique_id, unique_id)
+        if result is None:
+            return None
+        if hasattr(result, "outputs"):
+            return result
+        return _OutputsShim(result)
+
+    # ComfyUI's execution list exposes more than the cache lookup; these are
+    # the methods get_input_data may touch on the object it is handed.
+    def cache_update(self, node_id, value):
+        return None
+
+    def cache_link(self, from_node_id, to_node_id):
+        return None
+
+
+class _OutputsShim:
+    """Wraps a bare outputs list so it looks like a CacheEntry."""
+
+    __slots__ = ("outputs", "ui")
+
+    def __init__(self, outputs):
+        self.outputs = outputs
+        self.ui = None
 
 
 # ---------------------------------------------------------------------------
@@ -167,7 +196,11 @@ class Capture:
                 continue
             node_inputs = obj["inputs"]
 
-            input_data = get_input_data(
+            # Use the unpatched function so walking the graph here does not
+            # re-fire pre_get_input_data for every node (which would fight the
+            # save-node id the real execution pass recorded).
+            _get_input_data = hook.original_get_input_data or execution.get_input_data
+            input_data = _get_input_data(
                 node_inputs, obj_class, node_id, outputs,
                 DynamicPrompt(prompt), extra_data
             )
