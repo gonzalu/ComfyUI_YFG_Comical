@@ -7,6 +7,9 @@ on:
     paths:
       - "pyproject.toml"
 
+permissions:
+  contents: write   # needed to push the release tag
+
 jobs:
   publish-node:
     name: Publish Custom Node to registry
@@ -14,7 +17,60 @@ jobs:
     steps:
       - name: Check out code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # full history and tags, for the version check
+
+      # Refuse to publish unless pyproject.toml's version is strictly higher
+      # than every version this repo has ever declared. Compares against both
+      # existing v* tags and every version that has appeared in pyproject.toml
+      # history, so it works even before the first tag exists.
+      - name: Check version only ever goes up
+        id: version
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess, tomllib
+
+          def parse(v):
+              return tuple(int(x) for x in re.findall(r"\d+", v)[:3])
+
+          current = tomllib.load(open("pyproject.toml", "rb"))["project"]["version"]
+
+          seen = set()
+          tags = subprocess.run(["git", "tag", "--list", "v*"],
+                                capture_output=True, text=True).stdout.split()
+          seen.update(t.lstrip("v") for t in tags)
+
+          hist = subprocess.run(
+              ["git", "log", "--format=", "-p", "HEAD~1", "--", "pyproject.toml"],
+              capture_output=True, text=True).stdout
+          seen.update(re.findall(r'^[-+]version\s*=\s*"([^"]+)"', hist, re.M))
+
+          prior = max(seen, key=parse) if seen else None
+          print(f"pyproject version : {current}")
+          print(f"highest previous  : {prior}")
+
+          if prior and parse(current) <= parse(prior):
+              print(f"::error::Version {current} is not higher than {prior}. "
+                    f"The registry treats lower versions as downgrades. "
+                    f"Bump pyproject.toml above {prior}.")
+              raise SystemExit(1)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"version={current}\n")
+          PY
+
       - name: Publish Custom Node
         uses: Comfy-Org/publish-node-action@main
         with:
           personal_access_token: ${{ secrets.REGISTRY_ACCESS_TOKEN }} ## Add your own personal access token to your Github Repository secrets and reference it here.
+
+      # Tag the release so there is always a record of what shipped as what
+      - name: Tag release
+        run: |
+          TAG="v${{ steps.version.outputs.version }}"
+          if git rev-parse "$TAG" >/dev/null 2>&1; then
+            echo "Tag $TAG already exists, skipping."
+          else
+            git tag "$TAG"
+            git push origin "$TAG"
+          fi

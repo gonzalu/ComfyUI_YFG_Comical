@@ -1,9 +1,16 @@
 [project]
 name = "comfyui_yfg_comical"
 description = "Utility custom nodes for special effects, image manipulation and quality of life tools."
-version = "1.6.2"
+# Pack version. This is the ONLY version the Comfy Registry and ComfyUI-Manager
+# read. It must always go UP, and follows MAJOR.MINOR.PATCH:
+#   MAJOR - a change that breaks saved workflows (removed node/input/output)
+#   MINOR - a new node or feature
+#   PATCH - a bug fix only
+# Per-node NODE_VERSION values inside individual .py files are a separate,
+# internal changelog and must never be copied here. See CHANGELOG.md.
+version = "1.16.0"
 license = "LICENSE"
-dependencies = ["transformers", "typer", "typing-extensions"]
+dependencies = ["transformers", "typer", "typing-extensions", "piexif"]
 
 [project.urls]
 Repository = "https://github.com/gonzalu/ComfyUI_YFG_Comical"
